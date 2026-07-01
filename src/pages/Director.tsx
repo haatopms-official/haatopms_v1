@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useState, useCallback } from "react";
+import { useSharedState } from "@/lib/hotel-sync";
 import {
   Bar,
   BarChart,
@@ -62,7 +63,6 @@ const STATUS_ORDER: BookingStatus[] = [
 ];
 
 const ACTIVE_STATUSES: BookingStatus[] = ["in-house", "booked", "confirmed", "pending"];
-const WITHDRAWALS_KEY = "sayohat-revenue-withdrawals";
 
 interface WithdrawalRecord {
   id: string;
@@ -294,23 +294,13 @@ function DetailDialog({
 function DirectorDashboard() {
   const { bookings } = useBookingsContext();
   const { categories, rooms, categoryRates } = useHotelGrid();
-  const [detail, setDetail] = useState<DetailPayload | null>(null);
-  const [withdrawals, setWithdrawals] = useState<WithdrawalRecord[]>([]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      setWithdrawals(JSON.parse(window.localStorage.getItem(WITHDRAWALS_KEY) || "[]"));
-    } catch {
-      setWithdrawals([]);
-    }
-  }, []);
+const [detail, setDetail] = useState<DetailPayload | null>(null);
+  const { data: withdrawals, setData: setWithdrawals } =
+    useSharedState<WithdrawalRecord[]>('withdrawals', []);
 
   const recordWithdrawal = useCallback((amount: number) => {
-    const next = [{ id: crypto.randomUUID(), at: new Date().toISOString(), amount }, ...withdrawals];
-    setWithdrawals(next);
-    if (typeof window !== "undefined") window.localStorage.setItem(WITHDRAWALS_KEY, JSON.stringify(next));
-  }, [withdrawals]);
+    setWithdrawals((prev) => [{ id: crypto.randomUUID(), at: new Date().toISOString(), amount }, ...prev]);
+  }, [setWithdrawals]);
 
   const openBookings = useCallback(
     (title: string, items: Booking[], subtitle?: string) =>

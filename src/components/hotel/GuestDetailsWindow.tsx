@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { VisuallyHidden } from '@radix-ui/react-visually-hidden';
+import { useSharedState } from '@/lib/hotel-sync';
 import {
   Activity,
   BedDouble,
@@ -87,12 +88,18 @@ export function GuestDetailsWindow({ open, onClose, guest }: GuestDetailsWindowP
   // Persist passport entry per BOOKING id so it follows the booking across
   // every panel (admin / director / superuser) and modal (Anketa). Falls back
   // to a room/bed key for legacy callers that didn't pass an id.
+// Persist passport entry per BOOKING id so it follows the booking across
+  // every panel (admin / director / superuser) and modal (Anketa), and now
+  // lives in Supabase (`hotel_app_state` / key 'passports') so it is shared
+  // across every browser and device in real time — not just the one that
+  // typed it. Falls back to a room/bed key for legacy callers without an id.
   const storageKey = guest.bookingId
-    ? `guest-passport:booking:${guest.bookingId}`
-    : `guest-passport:${guest.roomNumber}:${guest.bedIndex ?? 'main'}`;
+    ? `booking:${guest.bookingId}`
+    : `${guest.roomNumber}:${guest.bedIndex ?? 'main'}`;
 
-  // Build the auto-prefilled view of the passport. We never overwrite a value
-  // the user already typed — we only fill the field if it is currently empty.
+  const { data: passportMap, setData: setPassportMap, ready: passportsReady } =
+    useSharedState<Record<string, Record<string, string>>>('passports', {});
+
   const buildAutoFill = (current: PassportData): PassportData => {
     const auto: Partial<PassportData> = {
       lastName: guest.guestLastName ?? '',
@@ -108,47 +115,26 @@ export function GuestDetailsWindow({ open, onClose, guest }: GuestDetailsWindowP
   };
 
   const [passport, setPassport] = useState<PassportData>(EMPTY_PASSPORT);
+
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const load = () => {
-      try {
-        const raw = window.localStorage.getItem(storageKey);
-        const parsed = raw ? (JSON.parse(raw) as Record<string, string>) : {};
-        // Keep passport series and number split so Guest Details matches the Anketa layout.
-        const legacySeries = (parsed.passportSeries || '').toString().trim().toUpperCase();
-        const legacyNumber = (parsed.passportNumber || '').toString().trim();
-        if (legacySeries && !/^[A-Z\u0400-\u04FF]{1,2}\s/.test(legacyNumber)) {
-          const digits = legacyNumber.replace(/\D/g, '');
-          parsed.passportSeries = legacySeries.slice(0, 2);
-          parsed.passportNumber = digits;
-        }
-        const base = { ...EMPTY_PASSPORT, ...(parsed as Partial<PassportData>) };
-        setPassport(buildAutoFill(base));
-      } catch {
-        setPassport(buildAutoFill(EMPTY_PASSPORT));
-      }
-    };
-    load();
-    const onStorage = (e: StorageEvent) => { if (e.key === storageKey) load(); };
-    const onCustom = () => load();
-    window.addEventListener('storage', onStorage);
-    window.addEventListener('sayohat-passport-changed', onCustom);
-    return () => {
-      window.removeEventListener('storage', onStorage);
-      window.removeEventListener('sayohat-passport-changed', onCustom);
-    };
+    if (!passportsReady) return;
+    const parsed = { ...(passportMap[storageKey] ?? {}) };
+    const legacySeries = (parsed.passportSeries || '').toString().trim().toUpperCase();
+    const legacyNumber = (parsed.passportNumber || '').toString().trim();
+    if (legacySeries && !/^[A-Z\u0400-\u04FF]{1,2}\s/.test(legacyNumber)) {
+      const digits = legacyNumber.replace(/\D/g, '');
+      parsed.passportSeries = legacySeries.slice(0, 2);
+      parsed.passportNumber = digits;
+    }
+    const base = { ...EMPTY_PASSPORT, ...(parsed as Partial<PassportData>) };
+    setPassport(buildAutoFill(base));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [storageKey, guest.guestLastName, guest.guestFirstName, guest.guestMiddleName]);
+  }, [passportsReady, passportMap, storageKey, guest.guestLastName, guest.guestFirstName, guest.guestMiddleName]);
 
   const updatePassport = (key: PassportKey, value: string) => {
     setPassport((prev) => {
       const next = { ...prev, [key]: value };
-      try {
-        window.localStorage.setItem(storageKey, JSON.stringify(next));
-        window.dispatchEvent(new Event('sayohat-passport-changed'));
-      } catch {
-        /* ignore quota errors */
-      }
+      setPassportMap((prevMap) => ({ ...prevMap, [storageKey]: next }));
       return next;
     });
   };

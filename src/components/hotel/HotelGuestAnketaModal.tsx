@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { type Booking } from '@/types/hotel';
 import { useI18n } from '@/hooks/useI18n';
 import { toast } from 'sonner';
+import { useSharedState } from '@/lib/hotel-sync';
 import { differenceInCalendarDays, format, parseISO } from 'date-fns';
 import {
   CheckCircle2,
@@ -57,8 +58,7 @@ type AnketaForm = {
   acknowledged: boolean;
 };
 
-const STORAGE_PREFIX = 'sayohat-anketa:';
-const PASSPORT_PREFIX = 'guest-passport:booking:';
+const passportMapKey = (bookingId: string) => `booking:${bookingId}`;
 
 type StoredPassport = Partial<{
   lastName: string; firstName: string; middleName: string;
@@ -145,6 +145,10 @@ export function HotelGuestAnketaModal({ open, onClose, booking }: AnketaModalPro
   const { t, lang } = useI18n();
   const { categories, rooms } = useHotelGrid();
   const [form, setForm] = useState<AnketaForm>(() => emptyForm(booking));
+  const { data: anketaMap, setData: setAnketaMap, ready: anketaReady } =
+    useSharedState<Record<string, AnketaForm>>('anketa', {});
+  const { data: passportMap, ready: passportsReady } =
+    useSharedState<Record<string, StoredPassport>>('passports', {});
 
   // Resolve which category a booking's room belongs to on the grid, so the
   // anketa chip selection mirrors what was assigned at booking time.
@@ -160,23 +164,27 @@ export function HotelGuestAnketaModal({ open, onClose, booking }: AnketaModalPro
   // anketa-specific saved blob AND the per-booking passport entered through
   // Guest Details. Result: anything captured anywhere about this booking is
   // already filled in here.
-  useEffect(() => {
+ useEffect(() => {
     if (!open) return;
     if (!booking) { setForm(emptyForm(null)); return; }
+    if (!anketaReady || !passportsReady) return;
     let base = emptyForm(booking);
-    try {
-      const raw = window.localStorage.getItem(STORAGE_PREFIX + booking.id);
-      if (raw) base = { ...base, ...(JSON.parse(raw) as Partial<AnketaForm>) };
-    } catch { /* ignore */ }
-    try {
-      const rawP = window.localStorage.getItem(PASSPORT_PREFIX + booking.id);
-      if (rawP) base = mergePassportIntoForm(base, JSON.parse(rawP) as StoredPassport);
-    } catch { /* ignore */ }
-    // Always honor the booking's actual category from the grid as the source
-    // of truth; the user can still override in the chip row below.
+    const savedAnketa = anketaMap[booking.id];
+    if (savedAnketa) base = { ...base, ...savedAnketa };
+    const savedPassport = passportMap[passportMapKey(booking.id)];
+    if (savedPassport) base = mergePassportIntoForm(base, savedPassport);
     if (detectedCategoryId) base.roomType = detectedCategoryId;
     setForm(base);
-  }, [open, booking, detectedCategoryId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, booking, detectedCategoryId, anketaReady, passportsReady]);
+
+  useEffect(() => {
+    if (!open || !booking || !passportsReady) return;
+    const savedPassport = passportMap[passportMapKey(booking.id)];
+    if (!savedPassport) return;
+    setForm((prev) => mergePassportIntoForm(prev, savedPassport));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, booking, passportMap, passportsReady]);
 
   // Live-react to passport edits made elsewhere (Guest Details panel saving
   // while Anketa is open in another tab/role). Same merge-only-empty rule.
@@ -246,14 +254,10 @@ export function HotelGuestAnketaModal({ open, onClose, booking }: AnketaModalPro
       toast.error('Эл. почта должна содержать «@» — например email@example.com');
       return;
     }
-    try {
-      window.localStorage.setItem(STORAGE_PREFIX + booking.id, JSON.stringify(form));
-      toast.success(t('anketaSaved'));
-      setDirty(false);
-      onClose();
-    } catch {
-      toast.error('Storage error');
-    }
+setAnketaMap((prev) => ({ ...prev, [booking.id]: form }));
+    toast.success(t('anketaSaved'));
+    setDirty(false);
+    onClose();
   };
 
   const requestClose = useCallback(() => {

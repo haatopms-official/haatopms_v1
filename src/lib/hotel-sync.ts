@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 
-export type HotelStateKey = 'bookings' | 'grid' | 'admins' | 'audit' | 'auth-history' | 'guests';
+export type HotelStateKey =
+  | 'bookings'
+  | 'grid'
+  | 'admins'
+  | 'audit'
+  | 'auth-history'
+  | 'guests'
+  | 'anketa'
+  | 'passports'
+  | 'withdrawals';
 
 interface Row<T> { state_data: T; version: number; updated_at: string }
 
